@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 import api_server
 import config as cfg
+import data_manager as data
 import main
 import signal_review
 from alert_state import AlertState
@@ -28,6 +29,47 @@ from scripts.export_journal_snapshot import export_snapshot as export_journal_sn
 
 
 PUBLIC = ROOT / "dashboard" / "public"
+REQUIRED_PROVIDER_SECRETS = (
+    "OANDA_API_KEY", "OANDA_ACCOUNT_ID", "TWELVEDATA_API_KEY", "FINNHUB_API_KEY",
+    "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+)
+
+
+def _require_provider_secrets() -> None:
+    missing = [name for name in REQUIRED_PROVIDER_SECRETS if not cfg.get_secret(name)]
+    if missing:
+        raise SystemExit("Cannot publish a live scan; add these GitHub Actions secrets: " + ", ".join(missing))
+
+
+def _hold_stale_rows(rows: list[dict[str, Any]]) -> int:
+    """Fail closed when inputs are stale or that market is closed."""
+    blocked = 0
+    for row in rows:
+        if row.get("error"):
+            continue
+        freshness = data.freshness_status(
+            row.get("price_age_minutes"),
+            pair=str(row.get("pair") or ""),
+            timeframe=str(row.get("timeframe") or ""),
+        )
+        row["snapshot_data_status"] = freshness["status"]
+        if not freshness["stale"] and not freshness["market_closed"]:
+            continue
+        final = row.get("final_decision") or {}
+        direction = str(final.get("signal") or row.get("signal") or "HOLD")
+        if direction in {"BUY", "SELL"}:
+            final["proposed_signal"] = final.get("proposed_signal") or direction
+            final["signal"] = "HOLD"
+            final["actionable"] = False
+            final["hold_reason"] = str(freshness["warning"] or "Market is closed")
+            final["summary"] = "HOLD · " + final["hold_reason"]
+            final["failed_gates"] = list(final.get("failed_gates") or []) + ["Current completed-candle data required"]
+            row["final_decision"] = final
+            row["signal"] = "HOLD"
+            row["should_trade"] = False
+            row["reasons"] = list(row.get("reasons") or []) + [str(freshness["warning"] or "Market closed; no current entry")]
+            blocked += 1
+    return blocked
 
 
 def _send_scan_alerts(rows: list[dict[str, Any]], notifier: TelegramNotifier) -> None:
@@ -92,8 +134,15 @@ def _config_snapshot() -> dict[str, Any]:
 
 def publish() -> None:
     started = time.monotonic()
+    _require_provider_secrets()
     style, bias_tf = cfg.DEFAULT_AGENT_STYLE, cfg.DEFAULT_BIAS_TIMEFRAME
-    rows = api_server._build_signals_payload(style, False, bias_tf)
+    rows = api_server._build_signals_payload(style, False, bias_tf, include_bias_alternatives=False)
+    blocked_stale = _hold_stale_rows(rows)
+    fresh_rows = sum(row.get("snapshot_data_status") == "fresh" for row in rows)
+    if not fresh_rows:
+        raise SystemExit("Cannot publish a live snapshot: no candidate has a fresh completed candle. Check provider credentials and data-source access.")
+    if rows:
+        api_server._write_signal_files(rows, api_server._pick_recommended_setups(rows))
     cache_key = f"signals:{style}:False:{bias_tf}"
     api_server._seed_cache(cache_key, lambda: rows)
 
@@ -139,14 +188,14 @@ def publish() -> None:
     automation["mode"] = "scheduled_snapshot"
     automation["status"] = "scheduled"
     automation["schedule"] = {
-        "expression": "7 */2 * * *",
-        "cadence": "every 2 hours",
+        "expression": "7 */4 * * *",
+        "cadence": "every 4 hours",
         "next_run": api_server.automation_payload(style, False, bias_tf)["schedule"]["next_run"],
     }
     system["mode"] = "scheduled_snapshot"
     system["time"] = generated_at
     system["services"] = [
-        {**service, "detail": "Scheduled scan · every 2 hours · last snapshot " + generated_at}
+        {**service, "detail": "Scheduled scan · every 4 hours · last snapshot " + generated_at}
         if service.get("name") == "24/7 scheduler" else service
         for service in system.get("services", [])
     ]
@@ -163,7 +212,7 @@ def publish() -> None:
         encoding="utf-8",
     )
     elapsed = time.monotonic() - started
-    print(f"[snapshot] published {len(rows)} scan rows at {generated_at}; runtime {elapsed:.1f}s")
+    print(f"[snapshot] published {len(rows)} scan rows at {generated_at}; stale/closed candidates held: {blocked_stale}; runtime {elapsed:.1f}s")
 
 
 if __name__ == "__main__":

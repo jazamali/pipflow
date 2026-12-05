@@ -39,7 +39,7 @@ async function snapshotRoute(request: Request, env: WorkerEnv, pathname: string)
     const nextRun = new Date();
     nextRun.setUTCMinutes(7, 0, 0);
     if (nextRun.getTime() <= Date.now()) nextRun.setUTCHours(nextRun.getUTCHours() + 1);
-    if (nextRun.getUTCHours() % 2) nextRun.setUTCHours(nextRun.getUTCHours() + 1);
+    nextRun.setUTCHours(nextRun.getUTCHours() + ((-nextRun.getUTCHours()) % 4 + 4) % 4);
     const automation = { ...workspace.automation, mode: 'scheduled_snapshot', schedule: { ...workspace.automation?.schedule, next_run: nextRun.toISOString() } };
     return new Response(JSON.stringify(automation), { headers: { ...headers, 'Content-Type': 'application/json' } });
   }

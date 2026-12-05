@@ -2,7 +2,7 @@ name: SokoSweep scheduled signal snapshots
 
 on:
   schedule:
-    - cron: '7 */2 * * *'
+    - cron: '7 */4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,17 @@ jobs:
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require live data and alert credentials
+        shell: bash
+        run: |
+          missing=()
+          for name in OANDA_API_KEY OANDA_ACCOUNT_ID TWELVEDATA_API_KEY FINNHUB_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=Missing GitHub Actions secrets::Add: ${missing[*]}"
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

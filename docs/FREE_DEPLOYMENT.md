@@ -9,7 +9,7 @@ This setup connects the private `jazamali/pipflow` GitHub repository to Cloudfla
 | Source and version history | Private GitHub repository | Keep credentials and local runtime data out of Git. |
 | Dashboard, login, snapshot API, assistant | Cloudflare Worker | Git integration deploys the dashboard and its authenticated Worker routes. |
 | AI explanations | Cloudflare Workers AI | The assistant uses a server-side `AI` binding. It is read-only and explains supplied dashboard data. |
-| Python market-data scan | GitHub Actions | Runs every two hours and publishes completed-candle snapshots. It is not a continuously running Python API. |
+| Python market-data scan | GitHub Actions | Runs every four hours and publishes completed-candle snapshots. It is not a continuously running Python API. |
 | Snapshot API and saved results | Cloudflare Worker static assets | Authenticated routes serve the latest scan, journal, system-health and configuration snapshots. |
 | Candles, models, and journal while scanning | GitHub Actions cache | Cache is best-effort working storage; the latest published review is retained in the private repository snapshots. |
 
@@ -60,11 +60,11 @@ The assistant receives a small allowlisted dashboard context and recent chat tur
 
 The free deployment does not need a persistent Python server. The private repository's `SokoSweep scheduled signal snapshots` workflow runs `scripts/publish_dashboard_snapshot.py`, which scans completed candles, writes the scan, journal, system, automation and configuration snapshots, and commits only those generated JSON files. The Cloudflare Git integration then deploys the updated assets. The Worker serves the snapshot API routes after checking the 24-hour login session.
 
-Add these GitHub Actions repository secrets before enabling the schedule: `OANDA_API_KEY`, `OANDA_ACCOUNT_ID`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, `FRED_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. Keep them in **Settings → Secrets and variables → Actions**; do not put them in snapshot files or commits. The workflow uses `contents: write` to publish its generated snapshots. If the repository restricts workflow token permissions, allow the workflow to write repository contents.
+Add these GitHub Actions repository secrets before expecting live snapshots: `OANDA_API_KEY`, `OANDA_ACCOUNT_ID`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. `FRED_API_KEY` is optional. The scan now stops before installing dependencies if its required provider/Telegram secrets are missing; the position monitor similarly checks OANDA credentials. The first deployment run had these secrets empty, so it published stale cached candles. Use newly rotated credentials, since the previous local keys were exposed during troubleshooting. Add them under **Settings → Secrets and variables → Actions**; never commit them or include them in snapshots. The workflow uses `contents: write` to publish generated JSON snapshots.
 
 Signals, system health, automation status, and journal views show the snapshot time and identify the data as scheduled. This is not a live Python API: prices can move between runs, and chart/analysis requests that need fresh per-candle computation are unavailable until the Python service is hosted separately. Do not treat saved levels as current quotes or live broker state. Scheduled GitHub Actions can start late or be skipped; they are not a real-time monitoring guarantee.
 
-The bot scan runs every two hours at minute 7 UTC. The practice position monitor runs hourly at minute 20. This reduces scheduled runner use while leaving room for scans and model installs on a private repository. The publisher logs its runtime; inspect Actions usage after the first week and adjust only after measuring the actual runs. GitHub's free private-repository allowance depends on the account plan and usage shared with other workflows.
+The bot scan runs every four hours at minute 7 UTC. The practice position monitor runs hourly at minute 20. The first cold scan took about 18 minutes; scheduled snapshots skip alternate-bias rescans, and retraining is manual-only to limit runner usage. Check Actions usage after the first week; the private repository’s free allowance is shared with other workflows.
 
 ## 6. Verify the live deployment
 

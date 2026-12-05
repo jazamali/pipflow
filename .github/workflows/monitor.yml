@@ -24,9 +24,21 @@ jobs:
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require practice broker credentials
+        shell: bash
+        run: |
+          missing=()
+          for name in OANDA_API_KEY OANDA_ACCOUNT_ID; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=Missing GitHub Actions secrets::Add: ${missing[*]}"
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: pip
       - uses: actions/cache@v4
         with:
           path: |
