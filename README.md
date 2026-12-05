@@ -1,6 +1,6 @@
-# SokoSweep
+# PipFlow
 
-`soko` (Swahili: market) + `sweep` (liquidity sweep) — a liquidity-aware AI Forex trading agent.
+PipFlow is a liquidity-aware AI Forex trading and market-analysis agent. It reacts to completed market evidence and presents conditional signals with explicit invalidation levels.
 
 ## Quick start (Kali Linux)
 
@@ -77,11 +77,13 @@ Use `--style auto|scalp|day|swing` (default `auto`). `strategy_engine.py` classi
 
 ## How signal selection works
 
-The scan evaluates every configured pair on `M5`, `M15`, and `H1`. Each candidate is built
-from that entry timeframe's latest completed candle and its corresponding model. Higher
-timeframes define the map and target zones. The entry timeframe supplies the trigger. DXY is
-one bias input, not an independent entry signal. See `docs/LIQUIDITY_ANALYSIS.md` for the
-definitions of the structure and liquidity features.
+The scan evaluates every configured pair on each configured entry timeframe (`M5`, `M15`, and
+`H1`). Every pair/timeframe candidate uses its own latest completed candle, technical features,
+and matching model. Higher timeframes supply the structural map and potential target zones; the
+entry timeframe supplies the trigger. DXY contributes to directional bias but cannot trigger an
+entry by itself. The dashboard ranks finalized candidates and counts only actionable BUY/SELL
+calls as valid signals; HOLD/watch rows do not count. See `docs/LIQUIDITY_ANALYSIS.md` for the
+structure and liquidity definitions.
 
 ```mermaid
 flowchart TD
@@ -171,12 +173,12 @@ sequenceDiagram
     participant Broker as OANDA practice
     Scan->>Gate: Pair / entry TF evidence, HTF map, levels, timestamp
     Gate-->>UI: Actionable BUY/SELL or HOLD plus passed/failed gates
-    UI->>UI: Rank rows; mark best row; count actionable BUY/SELL only
+    UI->>UI: Rank rows, mark the best row, and count actionable BUY/SELL calls
     Gate->>Journal: Freeze signal-time features and decision
     Journal->>Journal: Grade with later completed candles
     Journal-->>UI: TP2 outcome, reference R, trigger-group metrics
     Scan->>Broker: No order from scan or dashboard
-    Note over UI,Broker: Only explicit live_demo mode can submit an order; reference stages do not manage broker positions
+    Note over UI,Broker: Only explicit live_demo mode submits orders. Reference stages do not manage broker positions.
 ```
 
 Dashboard assets include Gold (`XAU_USD`), EUR/USD (`EUR_USD`), Bitcoin (`BTC_USD`),
