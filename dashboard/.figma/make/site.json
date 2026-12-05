@@ -1,0 +1,11 @@
+{
+  "title": "SokoSweep · Institutional AI Forex Intelligence",
+  "description": "A trading intelligence dashboard for market analysts, combining completed-candle charts, signals, risk metrics, and scenario planning for practice-only trading decisions.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

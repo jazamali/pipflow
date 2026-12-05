@@ -1,0 +1,49 @@
+name: SokoSweep weekly retrain
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sokosweep-retrain
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      OANDA_ENV: practice
+      OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
+      OANDA_ACCOUNT_ID: ${{ secrets.OANDA_ACCOUNT_ID }}
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            data/historical
+            data/journal
+            data/cache
+            models
+          key: sokosweep-retrain-${{ github.run_id }}
+          restore-keys: sokosweep-retrain-
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+      - name: Grade matured reference signals
+        run: python main.py --mode signal_review
+      # Promotion stays gated on purged out-of-sample Sharpe beating the
+      # production artifact. A failing candidate is kept, never overwritten.
+      - name: Retrain and promote only on better OOS evidence
+        run: python main.py --mode retrain

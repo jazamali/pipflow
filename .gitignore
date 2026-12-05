@@ -1,0 +1,29 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.pytest_cache/
+.vite/
+
+# Runtime data (cached in GitHub Actions instead of committed)
+data/historical/*
+models/*.joblib
+logs/*.log
+run/
+data/cache/
+data/journal/
+data/signals/
+
+# Local exports and editor/runtime state
+*.zip
+*opencode.db
+.agents/
+.aws/
+.codex/
+
+# OS
+.DS_Store

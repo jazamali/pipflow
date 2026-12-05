@@ -1,0 +1,23 @@
+# Core data / numerical stack
+numpy>=2.0
+pandas>=2.2
+pyarrow>=17.0
+python-dateutil>=2.9
+
+# Environment / HTTP / feeds
+python-dotenv>=1.0
+requests>=2.32
+feedparser>=6.0
+
+# Technical analysis
+ta>=0.11
+
+# Machine learning + validation + explainability
+scikit-learn>=1.5
+lightgbm>=4.5
+xgboost>=3.0
+shap>=0.46
+
+# Free data providers
+fredapi>=0.5
+dukascopy-python>=2.0
