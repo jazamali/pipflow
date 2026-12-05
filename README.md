@@ -199,7 +199,7 @@ units respect the configured risk cap. You can feed reference CSV files via
 
 OANDA v20 Practice (market data/execution), Dukascopy (bulk history), Twelve Data (price cross-check), FRED (macro), Finnhub + RSS (news/calendar), Telegram (alerts), GitHub Actions (hourly cron), Parquet + SQLite (storage).
 
-The Pipflow frontend's no-card GitHub Actions → Cloudflare Pages deployment, server-side login setup, and separate Python API hosting requirements are documented in [`docs/FREE_DEPLOYMENT.md`](docs/FREE_DEPLOYMENT.md).
+The Pipflow frontend's Cloudflare Pages Git integration, server-side login setup, and separate Python API hosting requirements are documented in [`docs/FREE_DEPLOYMENT.md`](docs/FREE_DEPLOYMENT.md).
 
 The current GitHub Actions schedules run the full scan at minute 7 of each hour and the
 practice-position alert monitor every five minutes (`.github/workflows/bot.yml` and

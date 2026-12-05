@@ -1,81 +1,83 @@
-# Pipflow free deployment guide
+# Pipflow deployment guide · Cloudflare Pages Git integration
 
-This setup publishes the React dashboard to Cloudflare Pages from GitHub Actions. It is designed to start without a payment card. Free-plan quotas and provider terms can change; check the linked provider pages before relying on a quota.
+This setup connects the private `jazamali/pipflow` GitHub repository to Cloudflare Pages. Cloudflare builds the dashboard on pushes to `main` and creates previews for configured branches. The dashboard is a read-only interface; it does not place broker orders.
 
 ## What runs where
 
 | Component | Host | Notes |
 |---|---|---|
-| Dashboard build and CI/CD | GitHub Actions | Pull requests build the frontend; pushes to `main` deploy it. |
-| Dashboard, login, and API proxy | Cloudflare Pages | The Pages Functions authenticate users and forward the dashboard's read-only `/api/*` calls. |
-| Python market-data / analysis API | Your existing machine or a separate HTTPS Python host | GitHub Actions is a short-lived job runner, not an always-on API server. Cloudflare Pages does not run this Python application. |
-| Candles, models, and journal | Python backend storage | Keep durable storage with the backend. Do not treat a CI cache as a database or backup. |
+| Source and version history | Private GitHub repository | Keep credentials and local runtime data out of Git. |
+| Dashboard build, login, API proxy, assistant | Cloudflare Pages | Git integration builds the dashboard and serves its authenticated Pages Functions. |
+| AI explanations | Cloudflare Workers AI | The assistant uses a server-side `AI` binding. It is read-only and explains supplied dashboard data. |
+| Python market-data and analysis API | A continuously available HTTPS Python host | Cloudflare Pages does not run the Python bot. The API must be reachable from Pages. |
+| Candles, models, and journal | Python backend storage | Keep durable storage with the backend, not in GitHub Actions cache. |
 
-The dashboard login protects Pages API requests and static review snapshots. The Python API should not also be exposed directly to the public internet: restrict it to the Pages proxy where practical, and never enable live execution through the dashboard. The dashboard is read-only.
+The Pages login protects `/api/*` requests and static review snapshots. The Python API should not be directly exposed where it can be restricted to the Pages proxy. Do not enable live execution through the dashboard.
 
-The movable Pipflow Guide chat assistant is hosted in an authenticated Pages Function and calls Cloudflare Workers AI. Its production binding and first live check are documented in [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md).
+## 1. Confirm the GitHub repository
 
-## 1. Put the project on GitHub
+The project source is in the private GitHub repository `https://github.com/jazamali/pipflow`, on branch `main`. The root `.gitignore` excludes `.env`, virtual environments, local journal/cache/signal data, historical candles, generated models, and local exports. Do not add provider keys, broker credentials, Telegram tokens, or account IDs to the repository.
 
-Create a repository and push this project, including `dashboard/pnpm-lock.yaml` and `.github/workflows/deploy-dashboard.yml`. Keep `.env`, API tokens, broker keys, account IDs, databases, and model files with secrets or backend storage; do not commit them. The frontend workflow does not need OANDA, Finnhub, Twelve Data, FRED, or Telegram secrets.
+## 2. Create a Git-integrated Pages project
 
-The workflow is configured for `main`. If your default branch has another name, change `main` in `.github/workflows/deploy-dashboard.yml` and use that branch below.
+1. In Cloudflare, open **Workers & Pages → Create application → Pages → Import an existing Git repository**.
+2. Connect GitHub. Install the **Cloudflare Workers & Pages** GitHub app and restrict its repository access to **Only select repositories → `pipflow`**.
+3. Select `jazamali/pipflow` and configure:
 
-## 2. Create a Cloudflare Pages project
+   | Setting | Value |
+   |---|---|
+   | Production branch | `main` |
+   | Framework preset | `Vite` |
+   | Root directory | `dashboard` |
+   | Build command | `pnpm run build` |
+   | Build output directory | `dist` |
+   | Environment variable | `NODE_VERSION=22` |
 
-1. Create a Cloudflare account on its Free plan and open **Workers & Pages**.
-2. Create a Pages project with **Direct Upload**. Choose a project name such as `pipflow` and complete the initial project setup. GitHub Actions will publish subsequent builds.
-3. In the Cloudflare dashboard, copy the account ID.
-4. Create an API token with the Cloudflare Pages edit permission for this account. Use an account-scoped token and do not use the Global API Key.
+4. Save and let the first build finish. Cloudflare will show the deployed `*.pages.dev` URL in the project’s **Deployments** page.
 
-Cloudflare's documentation describes Git integration and Direct Upload. This repository uses Direct Upload from its own GitHub Actions workflow so the build and deploy steps stay in the repository.
+Use Git integration when creating the Pages project. Cloudflare does not allow converting a Direct Upload project into a Git-integrated project later; the project must be recreated to change deployment method. This repository uses automatic Cloudflare builds, so it does not need a separate GitHub Actions workflow to deploy the dashboard.
 
-## 3. Add GitHub deployment settings
+## 3. Configure portal authentication and the backend proxy
 
-In the GitHub repository, open **Settings → Secrets and variables → Actions**.
+In **Workers & Pages → your Pages project → Settings → Variables and Secrets**, add these runtime values for Production. Add them to Preview only if you intend to expose preview deployments.
 
-Add these repository secrets:
-
-| Secret | Value |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` | Scoped Pages API token |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
-
-Add this repository variable:
-
-| Variable | Value |
-|---|---|
-| `CF_PAGES_PROJECT` | Exact Pages project name, for example `pipflow` |
-
-Push a change to `main`, or run **Actions → Pipflow dashboard · build and deploy → Run workflow**. A pull request runs the build but does not deploy. GitHub's hosted runner allowances and Cloudflare's free Pages quotas are plan-dependent; review the official billing/limits pages before increasing deployment frequency.
-
-## 4. Configure portal sign-in
-
-In **Cloudflare → Workers & Pages → your Pages project → Settings → Variables and Secrets**, add these runtime bindings. Set them for Production, and for Preview only if you intend to make preview deployments accessible.
-
-| Binding | Type | Initial value / use |
+| Name | Type | Value |
 |---|---|---|
-| `PORTAL_USERNAME` | Secret | `admin` |
-| `PORTAL_PASSWORD` | Secret | `password` |
-| `SESSION_SECRET` | Secret | A unique random value of at least 32 characters; generate with `openssl rand -base64 48` |
-| `API_ORIGIN` | Variable | HTTPS origin of the Python API, e.g. `https://api.example.net` (no `/api` suffix) |
-| `API_PROXY_TOKEN` | Secret | Long random token shared only with the Python API process |
+| `PORTAL_USERNAME` | Secret | Your chosen sign-in name |
+| `PORTAL_PASSWORD` | Secret | A strong, unique password |
+| `SESSION_SECRET` | Secret | Random value of at least 32 characters; generate locally with `openssl rand -base64 48` |
+| `API_ORIGIN` | Variable | Public HTTPS origin of the Python API, without an `/api` suffix |
+| `API_PROXY_TOKEN` | Secret | Long random value shared only with the Python API process |
 
-The requested initial sign-in is username `admin`, password `password`. These are weak bootstrap credentials: replace `PORTAL_PASSWORD` with a unique password before making the URL public. Never place these values in React variables (`VITE_*`), source code, or a committed file. Pages Functions read them server-side and the password is not stored in the browser. Changing `SESSION_SECRET` invalidates current sessions.
+Set the same `API_PROXY_TOKEN` value in the backend environment as `PIPFLOW_API_PROXY_TOKEN`. The Pages Function adds the bearer token to its proxy requests; the browser never receives it. Do not use `VITE_*` variables for secrets.
 
-Use a strong unique session secret, and consider setting up MFA or an additional Cloudflare Access policy for an internet-facing workspace. This login is single-account credential auth; it has no account recovery or password reset flow. Rotate the configured secret manually when access needs to change.
+Changing `SESSION_SECRET` invalidates existing 24-hour sessions. Never use the example password `admin` / `password` on an internet-facing site. Consider Cloudflare Access or another MFA layer for public access.
 
-## 5. Connect the Python API
+## 4. Enable Pipflow Guide with Workers AI
 
-Set `API_ORIGIN` to a reachable HTTPS origin serving the existing Python API routes (`/api/config`, `/api/analysis`, `/api/candles`, etc.). Set the same long random value as `API_PROXY_TOKEN` in Pages and `PIPFLOW_API_PROXY_TOKEN` in the Python process environment. Once enabled, the Python bridge rejects direct API requests without that bearer token. Pages proxies only GET/HEAD requests, strips the browser session cookie, and adds the server-side token. Never use a `VITE_*` variable for this token. The Pages runtime must be able to reach the origin.
+Follow [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md). In short, add a **Workers AI binding** named `AI` under **Settings → Bindings** for Production, then redeploy. The Pages binding requires no AI token in the browser and no extra GitHub secret.
 
-For a no-card start, keep running the API on a machine you control and use a secure HTTPS tunnel or an existing free HTTPS Python host. The machine must stay online for live analysis. GitHub Actions schedules can run scans or grading jobs, but cannot replace the persistent API service or its durable data directory. A tunnel URL that changes requires updating `API_ORIGIN`; a stable hostname is easier to operate. Do not forward the API with plain HTTP over the public internet.
+The assistant receives a small allowlisted dashboard context and recent chat turns to explain the selected page. Cloudflare states that standard Workers AI inference has zero data retention and customer content is not used to train its models. Review Cloudflare’s current free allocation and model availability before relying on a quota.
 
-After changing Pages runtime bindings, redeploy or restart the Pages deployment so Functions pick up the settings. Test `/api/auth/session` (should return unauthenticated before login), sign in, then confirm the dashboard API returns data. An unavailable Python origin should show backend unavailable while leaving the authenticated UI accessible.
+## 5. Keep the Python API reachable
 
-## Local build and deployment checks
+Set `API_ORIGIN` to an HTTPS server that is running the project’s Python API and exposes routes such as `/api/config`, `/api/analysis`, `/api/candles`, and `/api/health`. A local `127.0.0.1` address is not reachable by Cloudflare. The host must remain online for live market data. Use a stable HTTPS hostname or tunnel and keep its data directory persistent.
 
-From the repository root:
+GitHub Actions can still run the project’s scheduled scans, monitoring, and retraining workflows. Those short-lived workflows do not host the API and should not be treated as durable storage or real-time monitoring.
+
+## 6. Verify the live deployment
+
+1. In Cloudflare, wait for the `main` production deployment to show **Success**.
+2. Open the `*.pages.dev` URL shown in **Deployments** and sign in with your configured portal credentials.
+3. Confirm market data is loading from the backend and check **System Health** for data freshness.
+4. Open the assistant icon and ask “What does this page show?” If the `AI` binding is missing, the assistant displays a setup message.
+5. Check a logged-out browser session: `/api/*` should require sign-in.
+
+If the Python backend is unavailable, the portal can load while live market data remains unavailable. If the deployment fails, open the Cloudflare build logs and check the configured root directory, build command, and output directory.
+
+## Local checks
+
+From the project root:
 
 ```bash
 cd dashboard
@@ -83,14 +85,13 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-The Pages Functions are in `dashboard/functions/`; Wrangler includes them when deploying from the dashboard project directory. Avoid putting login credentials or session values in build-time variables: Pages Function secrets are runtime bindings.
-
-The regular Vite development server bypasses portal auth so existing local dashboard work remains usable. Add `?login=preview` to the local URL to inspect the login design; submitting credentials works only when the Pages Functions are running with bindings.
+The Pages Functions live in `dashboard/functions/`. The regular Vite development server bypasses portal auth so local UI work remains usable. Add `?login=preview` to inspect the login design; the real Pages sign-in and Workers AI function run in the Pages runtime.
 
 ## Provider references
 
 - [Cloudflare Pages Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/)
-- [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/)
-- [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/)
-- [Cloudflare API token permissions](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
-- [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)
+- [Cloudflare Pages Git integration setup](https://developers.cloudflare.com/pages/get-started/git-integration/)
+- [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/)
+- [Cloudflare Pages GitHub integration permissions](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)
+- [Workers AI assistant setup](CLOUDFLARE_AI_ASSISTANT.md)
+- [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
