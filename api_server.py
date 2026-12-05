@@ -345,6 +345,7 @@ def _signal_row(
     payload.pop("analysis", None)
     payload.pop("dxy_reference", None)
     analysis = cached["analysis"]
+    payload["take_profit_levels"] = analysis.get("take_profit_ladder") or []
     payload.update(
         {
             "bias": analysis["bias"],
@@ -798,7 +799,7 @@ def system_payload() -> dict[str, Any]:
          "detail": f"{len(models)} model artifacts"},
         {"name": "Decision engine", "status": "armed", "score": 100.0, "detail": "weighted confluence + bias veto"},
         {"name": "Risk guards", "status": "armed", "score": 100.0, "detail": "1% risk · 3/8/15% circuit breakers"},
-        {"name": "24/7 scheduler", "status": "armed", "score": 100.0, "detail": "hourly scan cron · 0 * * * *"},
+        {"name": "24/7 scheduler", "status": "armed", "score": 100.0, "detail": "scheduled completed-candle scan · 7 */2 * * * UTC"},
         {"name": "Notifications", "status": "ready", "score": 90.0, "detail": "browser alerts + Telegram bridge"},
     ]
     return {
@@ -825,11 +826,15 @@ def automation_payload(
         for row in rows if (row.get("final_decision") or {}).get("actionable", row.get("should_trade"))
     ]
     now = datetime.now(timezone.utc)
-    next_run = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    next_run = now.replace(minute=7, second=0, microsecond=0)
+    if next_run <= now:
+        next_run += timedelta(hours=1)
+    if next_run.hour % 2:
+        next_run += timedelta(hours=1)
     return {
         "status": "armed", "mode": "offline" if cfg.offline_mode() else "connected",
         "environment": "practice", "execution": "disabled in dashboard",
-        "schedule": {"expression": "0 * * * *", "cadence": "hourly", "next_run": next_run.isoformat()},
+        "schedule": {"expression": "7 */2 * * *", "cadence": "every 2 hours", "next_run": next_run.isoformat()},
         "coverage": {
             "pairs": len(cfg.PAIRS),
             "timeframes": len(cfg.SCAN_TIMEFRAMES),
@@ -862,11 +867,15 @@ def automation_loading_payload(
 ) -> dict[str, Any]:
     """Return immediate, explicitly warming status while a cold scan builds."""
     now = datetime.now(timezone.utc)
-    next_run = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    next_run = now.replace(minute=7, second=0, microsecond=0)
+    if next_run <= now:
+        next_run += timedelta(hours=1)
+    if next_run.hour % 2:
+        next_run += timedelta(hours=1)
     return {
         "status": "warming", "mode": "connecting", "environment": "practice",
         "execution": "disabled in dashboard",
-        "schedule": {"expression": "0 * * * *", "cadence": "hourly", "next_run": next_run.isoformat()},
+        "schedule": {"expression": "7 */2 * * *", "cadence": "every 2 hours", "next_run": next_run.isoformat()},
         "coverage": {
             "pairs": len(cfg.PAIRS), "timeframes": len(cfg.SCAN_TIMEFRAMES), "scans": 0,
             "entry": [cfg.TIMEFRAME_LABELS[tf] for tf in cfg.ENTRY_TIMEFRAMES],

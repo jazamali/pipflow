@@ -19,7 +19,8 @@
     "run_worker_first": [
       "/api/*",
       "/scan-snapshot.json",
-      "/journal-snapshot.json"
+      "/journal-snapshot.json",
+      "/workspace-snapshot.json"
     ]
   },
   "ai": {

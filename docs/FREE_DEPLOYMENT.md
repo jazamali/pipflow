@@ -7,12 +7,13 @@ This setup connects the private `jazamali/pipflow` GitHub repository to Cloudfla
 | Component | Host | Notes |
 |---|---|---|
 | Source and version history | Private GitHub repository | Keep credentials and local runtime data out of Git. |
-| Dashboard build, login, API proxy, assistant | Cloudflare Pages | Git integration builds the dashboard and serves its authenticated Pages Functions. |
+| Dashboard, login, snapshot API, assistant | Cloudflare Worker | Git integration deploys the dashboard and its authenticated Worker routes. |
 | AI explanations | Cloudflare Workers AI | The assistant uses a server-side `AI` binding. It is read-only and explains supplied dashboard data. |
-| Python market-data and analysis API | A continuously available HTTPS Python host | Cloudflare Pages does not run the Python bot. The API must be reachable from Pages. |
-| Candles, models, and journal | Python backend storage | Keep durable storage with the backend, not in GitHub Actions cache. |
+| Python market-data scan | GitHub Actions | Runs every two hours and publishes completed-candle snapshots. It is not a continuously running Python API. |
+| Snapshot API and saved results | Cloudflare Worker static assets | Authenticated routes serve the latest scan, journal, system-health and configuration snapshots. |
+| Candles, models, and journal while scanning | GitHub Actions cache | Cache is best-effort working storage; the latest published review is retained in the private repository snapshots. |
 
-The Pages login protects `/api/*` requests and static review snapshots. The Python API should not be directly exposed where it can be restricted to the Pages proxy. Do not enable live execution through the dashboard.
+The Worker login protects `/api/*` requests and static review snapshots. Snapshot routes return read-only saved data; requests requiring live Python computation remain unavailable without a separate backend. Do not enable live execution through the dashboard.
 
 ## 1. Confirm the GitHub repository
 
@@ -37,7 +38,7 @@ The project source is in the private GitHub repository `https://github.com/jazam
 
 Use Git integration when creating the Pages project. Cloudflare does not allow converting a Direct Upload project into a Git-integrated project later; the project must be recreated to change deployment method. This repository uses automatic Cloudflare builds, so it does not need a separate GitHub Actions workflow to deploy the dashboard.
 
-## 3. Configure portal authentication and the backend proxy
+## 3. Configure portal authentication
 
 In **Workers & Pages → your Pages project → Settings → Variables and Secrets**, add these runtime values for Production. Add them to Preview only if you intend to expose preview deployments.
 
@@ -46,10 +47,6 @@ In **Workers & Pages → your Pages project → Settings → Variables and Secre
 | `PORTAL_USERNAME` | Secret | Your chosen sign-in name |
 | `PORTAL_PASSWORD` | Secret | A strong, unique password |
 | `SESSION_SECRET` | Secret | Random value of at least 32 characters; generate locally with `openssl rand -base64 48` |
-| `API_ORIGIN` | Variable | Public HTTPS origin of the Python API, without an `/api` suffix |
-| `API_PROXY_TOKEN` | Secret | Long random value shared only with the Python API process |
-
-Set the same `API_PROXY_TOKEN` value in the backend environment as `PIPFLOW_API_PROXY_TOKEN`. The Pages Function adds the bearer token to its proxy requests; the browser never receives it. Do not use `VITE_*` variables for secrets.
 
 Changing `SESSION_SECRET` invalidates existing 24-hour sessions. Never use the example password `admin` / `password` on an internet-facing site. Consider Cloudflare Access or another MFA layer for public access.
 
@@ -59,21 +56,26 @@ Follow [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md). In short, add
 
 The assistant receives a small allowlisted dashboard context and recent chat turns to explain the selected page. Cloudflare states that standard Workers AI inference has zero data retention and customer content is not used to train its models. Review Cloudflare’s current free allocation and model availability before relying on a quota.
 
-## 5. Keep the Python API reachable
+## 5. Free scheduled Python snapshots
 
-Set `API_ORIGIN` to an HTTPS server that is running the project’s Python API and exposes routes such as `/api/config`, `/api/analysis`, `/api/candles`, and `/api/health`. A local `127.0.0.1` address is not reachable by Cloudflare. The host must remain online for live market data. Use a stable HTTPS hostname or tunnel and keep its data directory persistent.
+The free deployment does not need a persistent Python server. The private repository's `SokoSweep scheduled signal snapshots` workflow runs `scripts/publish_dashboard_snapshot.py`, which scans completed candles, writes the scan, journal, system, automation and configuration snapshots, and commits only those generated JSON files. The Cloudflare Git integration then deploys the updated assets. The Worker serves the snapshot API routes after checking the 24-hour login session.
 
-GitHub Actions can still run the project’s scheduled scans, monitoring, and retraining workflows. Those short-lived workflows do not host the API and should not be treated as durable storage or real-time monitoring.
+Add these GitHub Actions repository secrets before enabling the schedule: `OANDA_API_KEY`, `OANDA_ACCOUNT_ID`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, `FRED_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. Keep them in **Settings → Secrets and variables → Actions**; do not put them in snapshot files or commits. The workflow uses `contents: write` to publish its generated snapshots. If the repository restricts workflow token permissions, allow the workflow to write repository contents.
+
+Signals, system health, automation status, and journal views show the snapshot time and identify the data as scheduled. This is not a live Python API: prices can move between runs, and chart/analysis requests that need fresh per-candle computation are unavailable until the Python service is hosted separately. Do not treat saved levels as current quotes or live broker state. Scheduled GitHub Actions can start late or be skipped; they are not a real-time monitoring guarantee.
+
+The bot scan runs every two hours at minute 7 UTC. The practice position monitor runs hourly at minute 20. This reduces scheduled runner use while leaving room for scans and model installs on a private repository. The publisher logs its runtime; inspect Actions usage after the first week and adjust only after measuring the actual runs. GitHub's free private-repository allowance depends on the account plan and usage shared with other workflows.
 
 ## 6. Verify the live deployment
 
 1. In Cloudflare, wait for the `main` production deployment to show **Success**.
-2. Open the `*.pages.dev` URL shown in **Deployments** and sign in with your configured portal credentials.
-3. Confirm market data is loading from the backend and check **System Health** for data freshness.
-4. Open the assistant icon and ask “What does this page show?” If the `AI` binding is missing, the assistant displays a setup message.
-5. Check a logged-out browser session: `/api/*` should require sign-in.
+2. In GitHub, run **SokoSweep scheduled signal snapshots → Run workflow** once and confirm it commits the generated snapshots.
+3. Confirm that commit triggers a successful Cloudflare deployment.
+4. Sign in and check **Signals**, **Journal**, and **System Health** for the scheduled snapshot timestamp.
+5. Open the assistant icon and ask “What does this page show?” If the `AI` binding is missing, the assistant displays a setup message.
+6. Check a logged-out browser session: `/api/*` and saved snapshots should require sign-in.
 
-If the Python backend is unavailable, the portal can load while live market data remains unavailable. If the deployment fails, open the Cloudflare build logs and check the configured root directory, build command, and output directory.
+If a scheduled workflow fails, the dashboard continues showing the last snapshot and its timestamp; it does not silently promote that data to live. If the Cloudflare deployment fails after a snapshot commit, inspect the Worker build logs and repository integration settings.
 
 ## Local checks
 

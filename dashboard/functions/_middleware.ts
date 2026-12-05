@@ -9,7 +9,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   if (url.pathname.startsWith('/api/') && !validSession) {
     return json({ error: 'Authentication required.' }, 401, { 'WWW-Authenticate': 'Session' });
   }
-  if (!validSession && ['/scan-snapshot.json', '/journal-snapshot.json'].includes(url.pathname)) {
+  if (!validSession && ['/scan-snapshot.json', '/journal-snapshot.json', '/workspace-snapshot.json'].includes(url.pathname)) {
     return json({ error: 'Authentication required.' }, 401);
   }
   return next();
