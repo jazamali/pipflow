@@ -199,17 +199,11 @@ units respect the configured risk cap. You can feed reference CSV files via
 
 ## Free infrastructure
 
-OANDA v20 Practice (market data/execution), Dukascopy (bulk history), Twelve Data (price cross-check), FRED (macro), Finnhub + RSS (news/calendar), Telegram (alerts), GitHub Actions (hourly cron), Parquet + SQLite (storage).
+OANDA v20 Practice (market data/execution), Dukascopy (bulk history), Twelve Data (price cross-check), FRED (macro), Finnhub + RSS (news/calendar), Telegram (alerts), GitHub Actions (four-hour scan and hourly monitor), Parquet + SQLite (storage).
 
-The Pipflow frontend's Cloudflare Pages Git integration, server-side login setup, and separate Python API hosting requirements are documented in [`docs/FREE_DEPLOYMENT.md`](docs/FREE_DEPLOYMENT.md).
+The hosted dashboard uses a Cloudflare Worker at [`https://pipflow.jazamali.workers.dev`](https://pipflow.jazamali.workers.dev). It serves the authenticated React app and snapshot-backed read-only API. GitHub Actions runs the Python scan every four hours at minute 7 UTC, commits fresh JSON snapshots, and the repository push triggers the Worker build/deploy. The practice-position monitor runs hourly at minute 20. The Worker does not run Python; per-candle chart analysis and live Python API routes require the local bridge or a separately hosted Python service. See [`docs/FREE_DEPLOYMENT.md`](docs/FREE_DEPLOYMENT.md) for the deployed architecture and setup.
 
-The current GitHub Actions schedules run the full scan at minute 7 of each hour and the
-practice-position alert monitor every five minutes (`.github/workflows/bot.yml` and
-`.github/workflows/monitor.yml`). The monitor reads OANDA's position list and uses the
-side-specific closeout quote (bid to close a BUY, ask to close a SELL) for TP-stage alerts.
-It does not close partial units or change broker stops. GitHub Actions schedules can be
-delayed, and the Actions cache used to pass journal/cache files between jobs is not durable
-database storage. Use a persistent backend database and host when monitor continuity matters.
+The dashboard reports the snapshot service as connected when the Worker is responding, while identifying market data as scheduled. The System Health page shows snapshot time and freshness; stale actionable rows are changed to HOLD. A successful Worker deployment alone does not mean a fresh scan succeeded. GitHub Actions needs repository secrets `OANDA_API_KEY`, `OANDA_ACCOUNT_ID`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` (FRED is optional). Never commit these credentials. GitHub schedule starts may be delayed, and Actions cache is best-effort storage rather than a durable database.
 
 ## Safety
 

@@ -1,85 +1,28 @@
-# Pipflow deployment guide · Cloudflare Pages Git integration
+# Pipflow hosted deployment
 
-This setup connects the private `jazamali/pipflow` GitHub repository to Cloudflare Pages. Cloudflare builds the dashboard on pushes to `main` and creates previews for configured branches. The dashboard is a read-only interface; it does not place broker orders.
+Pipflow is deployed as a Cloudflare Worker with static dashboard assets and authenticated snapshot API routes. GitHub Actions runs the Python engine on a schedule, writes JSON snapshots into the private repository, and that commit triggers the Worker build. This keeps the dashboard available continuously; it does not run the Python engine continuously.
 
-## What runs where
+## Live deployment map
 
-| Component | Host | Notes |
+| Component | Host | What it does |
 |---|---|---|
-| Source and version history | Private GitHub repository | Keep credentials and local runtime data out of Git. |
-| Dashboard, login, snapshot API, assistant | Cloudflare Worker | Git integration deploys the dashboard and its authenticated Worker routes. |
-| AI explanations | Cloudflare Workers AI | The assistant uses a server-side `AI` binding. It is read-only and explains supplied dashboard data. |
-| Python market-data scan | GitHub Actions | Runs every four hours and publishes completed-candle snapshots. It is not a continuously running Python API. |
-| Snapshot API and saved results | Cloudflare Worker static assets | Authenticated routes serve the latest scan, journal, system-health and configuration snapshots. |
-| Candles, models, and journal while scanning | GitHub Actions cache | Cache is best-effort working storage; the latest published review is retained in the private repository snapshots. |
+| Dashboard and login | Cloudflare Worker: [pipflow.jazamali.workers.dev](https://pipflow.jazamali.workers.dev) | Serves the React application, login/session routes, and Pipflow Guide. |
+| Snapshot API | Same Cloudflare Worker | Authenticated read-only routes serve the latest scan, system, automation, config, performance, and signal-review JSON. |
+| Python scan | GitHub Actions | Runs `scripts/publish_dashboard_snapshot.py` every four hours and requires configured data-provider and alert secrets. |
+| Snapshot publishing | Private GitHub repository `jazamali/pipflow` | Workflow commits only generated snapshots; the push starts a Cloudflare Worker deployment. |
+| Practice position monitor | GitHub Actions | Checks OANDA practice positions hourly; this is scheduled monitoring, not continuous broker-side management. |
+| Scan working files | GitHub Actions cache | Best-effort cache for candles, models, and journal data; not durable database storage. |
+| AI explanations | Cloudflare Workers AI | Optional `AI` binding used by the signed-in, read-only Pipflow Guide. |
 
-The Worker login protects `/api/*` requests and static review snapshots. Snapshot routes return read-only saved data; requests requiring live Python computation remain unavailable without a separate backend. Do not enable live execution through the dashboard.
+The dashboard labels the snapshot API as connected when the Worker is responding and separately identifies market data as scheduled. System Health includes the generated time and data freshness. The Worker applies a freshness guard: stale actionable scan rows are returned as HOLD. A healthy Worker deployment does not itself prove that a new scan succeeded.
 
-## 1. Confirm the GitHub repository
+The hosted Worker has no reachable Python API server. `/api/signals`, `/api/system`, `/api/automation`, `/api/config`, `/api/performance`, `/api/signal-review`, and `/api/health` are served from saved snapshots. Routes needing live Python computation, including per-market `/api/analysis` and `/api/candles`, are unavailable in this deployment. The hosted dashboard therefore does not have continuously refreshed candles or intraday analysis. Do not treat saved reference levels as current quotes, broker fills, or managed positions.
 
-The project source is in the private GitHub repository `https://github.com/jazamali/pipflow`, on branch `main`. The root `.gitignore` excludes `.env`, virtual environments, local journal/cache/signal data, historical candles, generated models, and local exports. Do not add provider keys, broker credentials, Telegram tokens, or account IDs to the repository.
+## Repository and deployment config
 
-## 2. Create a Git-integrated Pages project
+The source repository is private: [github.com/jazamali/pipflow](https://github.com/jazamali/pipflow), branch `main`. The root [`wrangler.jsonc`](../wrangler.jsonc) defines the Worker name, entry point, static asset directory, SPA fallback, and build command. Cloudflare Workers Builds is connected to `main`; pushes deploy the dashboard and Worker handlers together. No GitHub Actions workflow deploys the frontend separately.
 
-1. In Cloudflare, open **Workers & Pages → Create application → Pages → Import an existing Git repository**.
-2. Connect GitHub. Install the **Cloudflare Workers & Pages** GitHub app and restrict its repository access to **Only select repositories → `pipflow`**.
-3. Select `jazamali/pipflow` and configure:
-
-   | Setting | Value |
-   |---|---|
-   | Production branch | `main` |
-   | Framework preset | `Vite` |
-   | Root directory | `dashboard` |
-   | Build command | `pnpm run build` |
-   | Build output directory | `dist` |
-   | Environment variable | `NODE_VERSION=22` |
-
-4. Save and let the first build finish. Cloudflare will show the deployed `*.pages.dev` URL in the project’s **Deployments** page.
-
-Use Git integration when creating the Pages project. Cloudflare does not allow converting a Direct Upload project into a Git-integrated project later; the project must be recreated to change deployment method. This repository uses automatic Cloudflare builds, so it does not need a separate GitHub Actions workflow to deploy the dashboard.
-
-## 3. Configure portal authentication
-
-In **Workers & Pages → your Pages project → Settings → Variables and Secrets**, add these runtime values for Production. Add them to Preview only if you intend to expose preview deployments.
-
-| Name | Type | Value |
-|---|---|---|
-| `PORTAL_USERNAME` | Secret | Your chosen sign-in name |
-| `PORTAL_PASSWORD` | Secret | A strong, unique password |
-| `SESSION_SECRET` | Secret | Random value of at least 32 characters; generate locally with `openssl rand -base64 48` |
-
-Changing `SESSION_SECRET` invalidates existing 24-hour sessions. Never use the example password `admin` / `password` on an internet-facing site. Consider Cloudflare Access or another MFA layer for public access.
-
-## 4. Enable Pipflow Guide with Workers AI
-
-Follow [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md). In short, add a **Workers AI binding** named `AI` under **Settings → Bindings** for Production, then redeploy. The Pages binding requires no AI token in the browser and no extra GitHub secret.
-
-The assistant receives a small allowlisted dashboard context and recent chat turns to explain the selected page. Cloudflare states that standard Workers AI inference has zero data retention and customer content is not used to train its models. Review Cloudflare’s current free allocation and model availability before relying on a quota.
-
-## 5. Free scheduled Python snapshots
-
-The free deployment does not need a persistent Python server. The private repository's `SokoSweep scheduled signal snapshots` workflow runs `scripts/publish_dashboard_snapshot.py`, which scans completed candles, writes the scan, journal, system, automation and configuration snapshots, and commits only those generated JSON files. The Cloudflare Git integration then deploys the updated assets. The Worker serves the snapshot API routes after checking the 24-hour login session.
-
-Add these GitHub Actions repository secrets before expecting live snapshots: `OANDA_API_KEY`, `OANDA_ACCOUNT_ID`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID`. `FRED_API_KEY` is optional. The scan now stops before installing dependencies if its required provider/Telegram secrets are missing; the position monitor similarly checks OANDA credentials. The first deployment run had these secrets empty, so it published stale cached candles. Use newly rotated credentials, since the previous local keys were exposed during troubleshooting. Add them under **Settings → Secrets and variables → Actions**; never commit them or include them in snapshots. The workflow uses `contents: write` to publish generated JSON snapshots.
-
-Signals, system health, automation status, and journal views show the snapshot time and identify the data as scheduled. This is not a live Python API: prices can move between runs, and chart/analysis requests that need fresh per-candle computation are unavailable until the Python service is hosted separately. Do not treat saved levels as current quotes or live broker state. Scheduled GitHub Actions can start late or be skipped; they are not a real-time monitoring guarantee.
-
-The bot scan runs every four hours at minute 7 UTC. The practice position monitor runs hourly at minute 20. The first cold scan took about 18 minutes; scheduled snapshots skip alternate-bias rescans, and retraining is manual-only to limit runner usage. Check Actions usage after the first week; the private repository’s free allowance is shared with other workflows.
-
-## 6. Verify the live deployment
-
-1. In Cloudflare, wait for the `main` production deployment to show **Success**.
-2. In GitHub, run **SokoSweep scheduled signal snapshots → Run workflow** once and confirm it commits the generated snapshots.
-3. Confirm that commit triggers a successful Cloudflare deployment.
-4. Sign in and check **Signals**, **Journal**, and **System Health** for the scheduled snapshot timestamp.
-5. Open the assistant icon and ask “What does this page show?” If the `AI` binding is missing, the assistant displays a setup message.
-6. Check a logged-out browser session: `/api/*` and saved snapshots should require sign-in.
-
-If a scheduled workflow fails, the dashboard continues showing the last snapshot and its timestamp; it does not silently promote that data to live. If the Cloudflare deployment fails after a snapshot commit, inspect the Worker build logs and repository integration settings.
-
-## Local checks
-
-From the project root:
+Local deployment checks:
 
 ```bash
 cd dashboard
@@ -87,13 +30,67 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-The Pages Functions live in `dashboard/functions/`. The regular Vite development server bypasses portal auth so local UI work remains usable. Add `?login=preview` to inspect the login design; the real Pages sign-in and Workers AI function run in the Pages runtime.
+Deploy from an authenticated local Wrangler installation with `npx wrangler@4 deploy`, or push to `main` and confirm the Cloudflare Workers Builds check succeeds. The production URL is `https://pipflow.jazamali.workers.dev`.
 
-## Provider references
+## Worker authentication and AI binding
 
-- [Cloudflare Pages Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/)
-- [Cloudflare Pages Git integration setup](https://developers.cloudflare.com/pages/get-started/git-integration/)
-- [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/)
-- [Cloudflare Pages GitHub integration permissions](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)
-- [Workers AI assistant setup](CLOUDFLARE_AI_ASSISTANT.md)
-- [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
+In Cloudflare, open **Workers & Pages → pipflow → Settings → Variables and Secrets** and configure the production Worker secrets:
+
+| Secret | Purpose |
+|---|---|
+| `PORTAL_USERNAME` | Dashboard sign-in name |
+| `PORTAL_PASSWORD` | Strong unique dashboard password |
+| `SESSION_SECRET` | Random signing key, at least 32 characters; generate locally with `openssl rand -base64 48` |
+
+Sessions expire after 24 hours. Rotating `SESSION_SECRET` invalidates current sessions. Never use example credentials on the hosted dashboard. The Worker serves only authenticated API and snapshot data.
+
+To enable Pipflow Guide, configure a Workers AI binding named exactly `AI` for the `pipflow` Worker, then redeploy. Follow [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md), which documents the binding and troubleshooting. No AI token belongs in the browser or GitHub repository.
+
+## GitHub Actions secrets required for fresh scans
+
+Open **GitHub → jazamali/pipflow → Settings → Secrets and variables → Actions** and add:
+
+| Secret | Required by | Notes |
+|---|---|---|
+| `OANDA_API_KEY` | Scan and monitor | Use a newly rotated OANDA practice token. |
+| `OANDA_ACCOUNT_ID` | Scan and monitor | Practice account ID. |
+| `TWELVEDATA_API_KEY` | Scan | Required provider cross-check / market data. |
+| `FINNHUB_API_KEY` | Scan | News and calendar integration. |
+| `TELEGRAM_BOT_TOKEN` | Scan alerts | Use a newly rotated bot token. |
+| `TELEGRAM_CHAT_ID` | Scan alerts | Destination chat/group ID. |
+| `FRED_API_KEY` | Scan, optional | Macro data; optional by workflow design. |
+
+The scan validates its required secrets before installing dependencies and refuses to publish unless at least one candidate has a fresh completed candle. The monitor stops early if either OANDA secret is absent. Keep credentials in GitHub Actions Secrets and Cloudflare Worker secrets only. Do not paste secrets into chat, commit them, or add them to snapshots. Previously exposed credentials must be rotated before use.
+
+## Schedules, freshness, and runner budget
+
+Workflow definitions are in [`.github/workflows/bot.yml`](../.github/workflows/bot.yml), [`.github/workflows/monitor.yml`](../.github/workflows/monitor.yml), and [`.github/workflows/retrain.yml`](../.github/workflows/retrain.yml).
+
+- Python scan and snapshot publish: cron `7 */4 * * *` (minute 7, every four hours, UTC).
+- OANDA practice position monitor: cron `20 * * * *` (minute 20, hourly, UTC).
+- Retraining: manual dispatch only to control runner usage.
+- GitHub commits the generated scan, journal, and workspace snapshots; Cloudflare then builds and serves that version.
+
+GitHub may delay or skip scheduled jobs. The dashboard keeps serving the last published snapshot if a scan fails, while displaying its timestamp/freshness. The Worker downgrades stale actionable rows to HOLD; use the data freshness and latest scan time shown on the dashboard before reviewing any setup. These jobs do not provide real-time alerts, persistent position management, or guaranteed monitoring between runs. Actions cache can be evicted and is not a durable database. Check Actions usage after the first week because the private repository's minutes are shared across its workflows.
+
+## Deployment and data verification
+
+1. Confirm the Cloudflare Worker build for the latest `main` commit succeeds.
+2. Confirm the GitHub Actions secrets above are configured; never put their values in a deployment log or report.
+3. In Actions, run **SokoSweep scheduled signal snapshots** manually. It should complete the scan, report at least one fresh completed candle, and commit changed snapshots.
+4. Confirm the snapshot commit triggers a successful Cloudflare Workers Builds deployment.
+5. Sign in at the Worker URL. Check the snapshot timestamp, Signals, Journal, and System Health. Confirm data status is fresh/degraded as expected.
+6. In a logged-out browser, check that API and snapshot endpoints require authentication (401).
+7. If using the assistant, ask Pipflow Guide a page-context question; a missing Workers AI binding is reported as an assistant setup/service error and does not affect scan snapshots.
+
+If Actions reports missing secrets or no fresh candles, the old snapshot remains visible with its timestamp and stale HOLD guard. Fix credentials/provider access and rerun the workflow. If the snapshot commit succeeds but Cloudflare build fails, inspect the Workers Builds logs. A Worker build success only verifies the web deployment, not the Python scan.
+
+## Local Python API versus hosted snapshot mode
+
+For a continuously running local engine, follow [`DASHBOARD_INTEGRATION.md`](DASHBOARD_INTEGRATION.md) and run `./scripts/start_all.sh start`. That serves the Python API and dashboard on `http://127.0.0.1:8000/` while the host remains online. This local server is not reachable from the public Worker. Hosting the same API remotely requires a separately reachable Python host, persistent storage, and secured origin/proxy credentials; `127.0.0.1` is the user's own machine and cannot serve as the Worker origin.
+
+## Related docs
+
+- [`DASHBOARD_INTEGRATION.md`](DASHBOARD_INTEGRATION.md) — local Python API and dashboard routes.
+- [`CLOUDFLARE_AI_ASSISTANT.md`](CLOUDFLARE_AI_ASSISTANT.md) — Workers AI setup.
+- [`SYSTEM_FLOW.md`](SYSTEM_FLOW.md) — scan and decision flow.

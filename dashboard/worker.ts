@@ -60,7 +60,7 @@ async function snapshotRoute(request: Request, env: WorkerEnv, pathname: string)
   const workspace = await readAssetJson<{ generated_at?: string; system?: Record<string, unknown>; automation?: Record<string, any>; config?: unknown }>(env, '/workspace-snapshot.json');
   if (!workspace) return new Response(JSON.stringify({ error: 'No scheduled workspace snapshot has been published yet.' }), { status: 503, headers: { ...headers, 'Content-Type': 'application/json' } });
   if (pathname === '/api/config') return new Response(JSON.stringify(workspace.config ?? {}), { headers: { ...headers, 'Content-Type': 'application/json' } });
-  if (pathname === '/api/health') return new Response(JSON.stringify({ status: 'snapshot', service: 'scheduled scan', time: workspace.generated_at ?? '' }), { headers: { ...headers, 'Content-Type': 'application/json' } });
+  if (pathname === '/api/health') return new Response(JSON.stringify({ status: 'connected', service: 'Cloudflare Worker snapshot API', time: workspace.generated_at ?? '' }), { headers: { ...headers, 'Content-Type': 'application/json' } });
   if (pathname === '/api/system') {
     const system = { ...workspace.system };
     const publishedAt = workspace.generated_at ? Date.parse(workspace.generated_at) : Number.NaN;
@@ -70,7 +70,6 @@ async function snapshotRoute(request: Request, env: WorkerEnv, pathname: string)
       system.freshness_minutes = candleAge + snapshotAge;
       if (system.freshness_minutes > 15 && !system.market_closed) {
         system.freshness_status = 'stale';
-        system.status = 'degraded';
         system.freshness_warning = `STALE DATA · latest saved completed candle is ${Math.round(system.freshness_minutes)}m old; wait for the next successful scan.`;
       }
     }

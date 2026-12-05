@@ -4,6 +4,26 @@ The React dashboard in `dashboard/` is wired to the Python JSON bridge in `api_s
 It uses same-origin `/api/*` requests through the Vite proxy, so the browser never sees
 API keys, account IDs, or secrets. For visual flow diagrams, see `docs/SYSTEM_FLOW.md`.
 
+## Hosted deployment mode
+
+The public dashboard at [`https://pipflow.jazamali.workers.dev`](https://pipflow.jazamali.workers.dev)
+currently runs in **scheduled snapshot mode**. The Cloudflare Worker serves the authenticated
+dashboard and snapshot-backed endpoints; GitHub Actions runs the Python scan every four hours,
+commits generated JSON, and the commit triggers a Worker deployment. The dashboard should report
+**Snapshot service connected · market data updates on schedule** when these routes are responding.
+That status means the Worker is reachable; it does not mean the Python engine is continuously
+running or that the saved candles are fresh. System Health shows snapshot time and freshness, and
+the Worker converts stale actionable scan rows to HOLD.
+
+In hosted snapshot mode, `/api/signals`, `/api/config`, `/api/health`, `/api/system`,
+`/api/automation`, `/api/performance`, and `/api/signal-review` are served from snapshots.
+`/api/analysis` and `/api/candles` require Python computation and are unavailable from the hosted
+Worker until a separately reachable Python API is deployed. For per-candle live analysis, use the
+local bridge below or host the Python API with a public HTTPS origin and secure proxy credentials.
+Do not configure `127.0.0.1` as the Worker API origin: that points to the visitor's machine.
+Deployment, required GitHub secrets, schedules, and verification steps are in
+[`FREE_DEPLOYMENT.md`](FREE_DEPLOYMENT.md).
+
 ## 1. Layout
 
 ```text
