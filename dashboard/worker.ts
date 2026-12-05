@@ -22,7 +22,34 @@ async function snapshotRoute(request: Request, env: WorkerEnv, pathname: string)
   if (pathname === '/api/signals') {
     const scan = await readAssetJson<{ generated_at?: string; scan_rows?: unknown[] }>(env, '/scan-snapshot.json');
     if (!scan) return new Response(JSON.stringify({ error: 'No scheduled scan snapshot has been published yet.' }), { status: 503, headers: { ...headers, 'Content-Type': 'application/json' } });
-    return new Response(JSON.stringify({ rows: scan.scan_rows ?? [], generated_at: scan.generated_at ?? null, data_mode: 'scheduled_snapshot' }), { headers: { ...headers, 'Content-Type': 'application/json' } });
+    const publishedAt = scan.generated_at ? Date.parse(scan.generated_at) : Number.NaN;
+    const snapshotAgeMinutes = Number.isFinite(publishedAt) ? Math.max(0, (Date.now() - publishedAt) / 60_000) : Number.POSITIVE_INFINITY;
+    const limits: Record<string, number> = { M5: 15, M15: 35, H1: 125, H4: 485, D1: 1445, W1: 10085 };
+    const rows = (scan.scan_rows ?? []).map((value) => {
+      if (!value || typeof value !== 'object') return value;
+      const row = value as Record<string, any>;
+      const final = row.final_decision && typeof row.final_decision === 'object' ? row.final_decision as Record<string, any> : {};
+      const candleAge = Number(row.price_age_minutes);
+      const isStale = !Number.isFinite(candleAge) || candleAge + snapshotAgeMinutes > (limits[String(row.timeframe)] ?? 15);
+      if (!final.actionable || !isStale) return row;
+      const proposed = String(final.proposed_signal || final.signal || row.signal || 'HOLD');
+      const reason = 'Saved candle is stale; wait for a fresh completed-candle scan.';
+      return {
+        ...row,
+        signal: 'HOLD',
+        should_trade: false,
+        final_decision: {
+          ...final,
+          signal: 'HOLD',
+          proposed_signal: proposed,
+          actionable: false,
+          hold_reason: reason,
+          summary: `HOLD · ${reason}`,
+          failed_gates: [...(Array.isArray(final.failed_gates) ? final.failed_gates : []), 'Fresh completed-candle data required'],
+        },
+      };
+    });
+    return new Response(JSON.stringify({ rows, generated_at: scan.generated_at ?? null, data_mode: 'scheduled_snapshot' }), { headers: { ...headers, 'Content-Type': 'application/json' } });
   }
   if (pathname === '/api/performance' || pathname === '/api/signal-review') {
     const journal = await readAssetJson<{ performance?: unknown; signal_review?: unknown }>(env, '/journal-snapshot.json');
@@ -34,7 +61,21 @@ async function snapshotRoute(request: Request, env: WorkerEnv, pathname: string)
   if (!workspace) return new Response(JSON.stringify({ error: 'No scheduled workspace snapshot has been published yet.' }), { status: 503, headers: { ...headers, 'Content-Type': 'application/json' } });
   if (pathname === '/api/config') return new Response(JSON.stringify(workspace.config ?? {}), { headers: { ...headers, 'Content-Type': 'application/json' } });
   if (pathname === '/api/health') return new Response(JSON.stringify({ status: 'snapshot', service: 'scheduled scan', time: workspace.generated_at ?? '' }), { headers: { ...headers, 'Content-Type': 'application/json' } });
-  if (pathname === '/api/system') return new Response(JSON.stringify({ ...workspace.system, mode: 'scheduled_snapshot', time: workspace.generated_at ?? workspace.system?.time }), { headers: { ...headers, 'Content-Type': 'application/json' } });
+  if (pathname === '/api/system') {
+    const system = { ...workspace.system };
+    const publishedAt = workspace.generated_at ? Date.parse(workspace.generated_at) : Number.NaN;
+    const snapshotAge = Number.isFinite(publishedAt) ? Math.max(0, (Date.now() - publishedAt) / 60_000) : 0;
+    const candleAge = Number(system.freshness_minutes);
+    if (Number.isFinite(candleAge)) {
+      system.freshness_minutes = candleAge + snapshotAge;
+      if (system.freshness_minutes > 15 && !system.market_closed) {
+        system.freshness_status = 'stale';
+        system.status = 'degraded';
+        system.freshness_warning = `STALE DATA · latest saved completed candle is ${Math.round(system.freshness_minutes)}m old; wait for the next successful scan.`;
+      }
+    }
+    return new Response(JSON.stringify({ ...system, mode: 'scheduled_snapshot', time: workspace.generated_at ?? system.time }), { headers: { ...headers, 'Content-Type': 'application/json' } });
+  }
   if (pathname === '/api/automation') {
     const nextRun = new Date();
     nextRun.setUTCMinutes(7, 0, 0);
