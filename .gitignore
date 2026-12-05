@@ -19,6 +19,7 @@ data/journal/
 data/signals/
 
 # Local exports and editor/runtime state
+.wrangler/
 *.zip
 *opencode.db
 .agents/
