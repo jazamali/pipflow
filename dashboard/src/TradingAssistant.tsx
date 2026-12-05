@@ -20,7 +20,7 @@ export type AssistantContext = {
   sentiment: number | null;
   adx: number | null;
   topProbability: string;
-  newsLockout: boolean;
+  newsLockout: boolean | null;
   dataMode: string;
   candleTimestamp: string;
 };

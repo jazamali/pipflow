@@ -12,7 +12,7 @@ type DashboardContext = Record<string, string | number | boolean | null>;
 function sanitizeContext(value: unknown): DashboardContext | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const source = value as Record<string, unknown>;
-  const allowed = ['page', 'pair', 'pairLabel', 'timeframe', 'biasTimeframe', 'signal', 'actionable', 'setupGrade', 'decisionSummary', 'holdReason', 'price', 'entry', 'stopLoss', 'target', 'technical', 'fundamental', 'sentiment', 'adx', 'topProbability', 'newsLockout', 'dataMode', 'candleTimestamp'];
+  const allowed = ['page', 'pair', 'pairLabel', 'timeframe', 'biasTimeframe', 'signal', 'bias', 'phase', 'trigger', 'failedGates', 'actionable', 'setupGrade', 'decisionSummary', 'holdReason', 'price', 'entry', 'stopLoss', 'target', 'technical', 'fundamental', 'sentiment', 'adx', 'topProbability', 'newsLockout', 'dataMode', 'candleTimestamp'];
   const result: DashboardContext = {};
   for (const key of allowed) {
     const item = source[key];

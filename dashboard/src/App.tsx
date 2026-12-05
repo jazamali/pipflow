@@ -86,6 +86,7 @@ type SignalRow = {
   entry?: number | null; stop_loss?: number | null; take_profit?: number | null; risk_reward?: number | null;
   reference_plan?: ReferencePlan | null; reference_only?: boolean;
   probabilities?: Record<string, number>; final_decision?: FinalDecision; news_lockout?: boolean;
+  snapshot_data_status?: string;
   analysis?: { entry_poi_confirmed?: boolean };
   price?: number; reference_ts?: string; price_age_minutes?: number; changePct?: number; spark?: number[]; error?: string | null;
   recommended_setup?: RecommendedSetup | null;
@@ -1351,28 +1352,43 @@ export default function App() {
   const rankedSignals = useMemo(() => signalRows.map(rankSignal).sort((a, b) => b.smartScore - a.smartScore || Number(b.confidence ?? 0) - Number(a.confidence ?? 0)), [signalRows]);
   const validSignals = useMemo(() => rankedSignals.filter(row => row.final_decision?.actionable), [rankedSignals]);
   const assistantContext = useMemo<AssistantContext>(() => {
-    const probabilities = Object.entries(analysis?.probabilities ?? {}).filter(([, value]) => Number.isFinite(Number(value)));
+    const snapshotSetup = rankedSignals.find(row => row.pair === pair && row.timeframe === tf);
+    const snapshotDecision = snapshotSetup?.final_decision;
+    const currentDecision = analysis?.final_decision ?? snapshotDecision;
+    const probabilities = Object.entries(analysis?.probabilities ?? snapshotSetup?.probabilities ?? {}).filter(([, value]) => Number.isFinite(Number(value)));
     const topProbability = probabilities.sort((a, b) => Number(b[1]) - Number(a[1]))[0];
     const probabilityLabel = topProbability
       ? `${topProbability[0]} ${Math.round(Number(topProbability[1]) * (Number(topProbability[1]) <= 1 ? 100 : 1))}%`
       : '';
     const latestCompleted = allCandles[allCandles.length - 1];
+    const freshnessLabel = detail?.freshness_status
+      ?? snapshotSetup?.snapshot_data_status
+      ?? (snapshotDecision?.failed_gates?.includes('Fresh completed-candle data required') ? 'stale' : snapshotSetup?.price_age_minutes !== undefined ? `${Math.round(snapshotSetup.price_age_minutes)}m candle age` : 'freshness unknown');
     return {
       page, pair, pairLabel, timeframe: tf, biasTimeframe: biasTf,
-      signal, actionable: decision?.actionable === true,
-      setupGrade: decision?.setup_grade ?? '',
-      decisionSummary: decision?.summary ?? '',
-      holdReason: decision?.hold_reason ?? '',
-      price: latestCompleted?.close ?? null,
-      entry: referenceEntry, stopLoss: referenceStop, target: referenceTp2,
-      technical: analysis?.technical ?? null, fundamental: analysis?.fundamental ?? null,
-      sentiment: analysis?.sentiment ?? null, adx: analysis?.adx ?? null,
+      signal: analysis?.signal ?? snapshotSetup?.signal ?? signal,
+      bias: detail?.bias ?? snapshotSetup?.bias ?? '',
+      phase: detail?.phase ?? snapshotSetup?.phase ?? '',
+      trigger: analysis?.reasons?.join('; ') ?? snapshotSetup?.reasons?.join('; ') ?? '',
+      failedGates: currentDecision?.failed_gates?.join('; ') ?? '',
+      actionable: analysis ? analysis.should_trade === true : snapshotDecision?.actionable === true,
+      setupGrade: currentDecision?.setup_grade ?? snapshotSetup?.recommended_setup?.setup_grade ?? '',
+      decisionSummary: currentDecision?.summary ?? snapshotSetup?.recommended_setup?.summary ?? '',
+      holdReason: currentDecision?.hold_reason ?? snapshotSetup?.recommended_setup?.hold_reason ?? '',
+      price: latestCompleted?.close ?? snapshotSetup?.price ?? null,
+      entry: referenceEntry ?? snapshotSetup?.entry ?? snapshotSetup?.reference_plan?.entry ?? null,
+      stopLoss: referenceStop ?? snapshotSetup?.stop_loss ?? snapshotSetup?.reference_plan?.stop_loss ?? null,
+      target: referenceTp2 ?? snapshotSetup?.take_profit ?? snapshotSetup?.reference_plan?.take_profit ?? null,
+      technical: analysis?.technical ?? snapshotSetup?.technical ?? null,
+      fundamental: analysis?.fundamental ?? snapshotSetup?.fundamental ?? null,
+      sentiment: analysis?.sentiment ?? snapshotSetup?.sentiment ?? null,
+      adx: analysis?.adx ?? snapshotSetup?.adx ?? null,
       topProbability: probabilityLabel,
-      newsLockout: analysis?.news_lockout === true,
-      dataMode: analysisError ? 'unavailable' : `${scanDataMode} · ${detail?.freshness_status ?? 'freshness unknown'}${detail?.price_age_minutes !== undefined ? ` · ${Math.round(detail.price_age_minutes)}m since completed close` : ''}`,
-      candleTimestamp: latestCompleted?.timestamp_utc ?? '',
+      newsLockout: analysis ? analysis.news_lockout : snapshotSetup?.news_lockout ?? null,
+      dataMode: analysisError ? 'unavailable' : `${analysis ? 'live analysis' : scanDataMode === 'offline_snapshot' ? 'scheduled snapshot' : scanDataMode} · ${freshnessLabel}`,
+      candleTimestamp: latestCompleted?.timestamp_utc ?? snapshotSetup?.reference_ts ?? '',
     };
-  }, [page, pair, pairLabel, tf, biasTf, signal, decision, allCandles, referenceEntry, referenceStop, referenceTp2, analysis, analysisError, scanDataMode]);
+  }, [page, pair, pairLabel, tf, biasTf, signal, decision, allCandles, referenceEntry, referenceStop, referenceTp2, analysis, analysisError, scanDataMode, rankedSignals, detail]);
   useEffect(() => {
     if (scanDataMode !== 'live' || manualMarketSelectionRef.current || autoSetupOpenedRef.current) return;
     const available = pairRecommendations
