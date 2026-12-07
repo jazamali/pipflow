@@ -1,0 +1,7 @@
+.venv/
+data/historical/
+data/cache/
+logs/
+run/
+dashboard/node_modules/
+.git/
