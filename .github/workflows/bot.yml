@@ -63,7 +63,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Snapshots are unchanged; nothing to publish."
           else
-            git commit -m "chore: refresh scheduled dashboard snapshots"
+            git commit -m "chore: refresh scheduled dashboard snapshots" || true
             git pull --rebase origin main || true
-            git push
+            git push origin main || true
           fi
