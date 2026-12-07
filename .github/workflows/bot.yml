@@ -64,5 +64,6 @@ jobs:
             echo "Snapshots are unchanged; nothing to publish."
           else
             git commit -m "chore: refresh scheduled dashboard snapshots"
+            git pull --rebase origin main || true
             git push
           fi
