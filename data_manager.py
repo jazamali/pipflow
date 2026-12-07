@@ -360,11 +360,25 @@ def fetch_twelve_data_candles(
     if not interval:
         raise ValueError(f"No Twelve Data interval mapping for {timeframe!r}")
 
-    remaining = _twelve_data_cooldown_remaining()
+    now = now or datetime.now(timezone.utc)
+    remaining = _twelve_data_cooldown_remaining(now)
     if remaining > 0:
         raise DataError(
             f"Twelve Data rate-limit cooldown active for another {remaining:.0f}s"
         )
+    # Cache Twelve Data calls per pair/timeframe for 60s during scans to avoid duplicate API spam
+    cache_key = (pair, timeframe)
+    cached = _LAST_SYNC.get(cache_key)
+    if cached is not None and (now - cached).total_seconds() < 60:
+        # load from parquet/csv cache if fresh
+        path = historical_path(pair, timeframe)
+        if path.exists():
+            try:
+                df = read_parquet(path)
+                if not df.empty:
+                    return df
+            except Exception:
+                pass
 
     url = "https://api.twelvedata.com/time_series"
     params = {
@@ -388,6 +402,7 @@ def fetch_twelve_data_candles(
     except (requests.RequestException, ValueError) as exc:
         raise DataError(f"{_safe_provider_error(exc, 'Twelve Data candle feed')} for {pair}") from exc
     _clear_twelve_data_cooldown()
+    _LAST_SYNC[(pair, timeframe)] = now
     if payload.get("status") != "ok" or not payload.get("values"):
         message = str(payload.get("message") or "no completed candles returned")
         raise DataError(f"Twelve Data candle feed unavailable for {pair}: {message}")
