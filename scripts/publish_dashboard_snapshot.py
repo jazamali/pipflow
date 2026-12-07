@@ -132,6 +132,55 @@ def _config_snapshot() -> dict[str, Any]:
     }
 
 
+def _compact_candles(candles: list[dict[str, Any]], limit: int = 240) -> list[dict[str, Any]]:
+    out = []
+    for candle in candles[-limit:]:
+        if not isinstance(candle, dict):
+            continue
+        ts = candle.get("timestamp_utc")
+        try:
+            o, h, l, c = (float(candle.get(k)) for k in ("open", "high", "low", "close"))
+        except (TypeError, ValueError):
+            continue
+        if not ts or any(v != v for v in (o, h, l, c)):  # NaN check
+            continue
+        row = {"timestamp_utc": ts, "open": o, "high": h, "low": l, "close": c}
+        vol = candle.get("volume")
+        if vol is not None:
+            try:
+                row["volume"] = float(vol)
+            except (TypeError, ValueError):
+                pass
+        out.append(row)
+    return out
+
+
+def _detail_key(pair: str, timeframe: str, bias_timeframe: str) -> str:
+    return f"{pair}:{timeframe}:{bias_timeframe}"
+
+
+def _build_details(rows: list[dict[str, Any]], *, style: str, no_news: bool, bias_timeframe: str) -> dict[str, Any]:
+    details: dict[str, Any] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("error"):
+            continue
+        pair = str(row.get("pair") or "")
+        timeframe = str(row.get("timeframe") or "")
+        if not pair or not timeframe:
+            continue
+        try:
+            payload = api_server._cached_analysis(pair, timeframe, style, no_news, bias_timeframe)
+        except Exception:
+            continue
+        compact = dict(payload)
+        compact["candles"] = _compact_candles(payload.get("candles") or [], limit=240)
+        # Drop bulky/unused fields for hosted snapshot mode.
+        compact.pop("dxy_reference", None)
+        compact["data_mode"] = "scheduled_snapshot"
+        details[_detail_key(pair, timeframe, str(row.get("bias_timeframe") or bias_timeframe))] = compact
+    return details
+
+
 def publish() -> None:
     started = time.monotonic()
     _require_provider_secrets()
@@ -145,6 +194,7 @@ def publish() -> None:
         api_server._write_signal_files(rows, api_server._pick_recommended_setups(rows))
     cache_key = f"signals:{style}:False:{bias_tf}"
     api_server._seed_cache(cache_key, lambda: rows)
+    details = _build_details(rows, style=style, no_news=False, bias_timeframe=bias_tf)
 
     notifier = TelegramNotifier()
     _send_scan_alerts(rows, notifier)
@@ -208,6 +258,7 @@ def publish() -> None:
             "system": system,
             "automation": automation,
             "config": _config_snapshot(),
+            "details": details,
         }, separators=(",", ":"), default=str),
         encoding="utf-8",
     )

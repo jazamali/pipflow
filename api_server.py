@@ -355,6 +355,19 @@ def _signal_row(
     payload.pop("dxy_reference", None)
     analysis = cached["analysis"]
     payload["take_profit_levels"] = analysis.get("take_profit_ladder") or []
+    # Keep the snapshot useful for the hosted Worker without copying the full
+    # candle/indicator payload into every pair-timeframe row. These compact
+    # completed-candle fields power the POI and explanation panels offline.
+    payload["analysis"] = {
+        key: analysis.get(key)
+        for key in (
+            "bias", "confidence", "trend", "trendline", "liquidity_state", "phase",
+            "pois", "entry_poi_confirmed", "entry_poi", "entry_basis",
+            "price_age_minutes", "freshness_status", "freshness_warning",
+            "reference_only", "reference_plan",
+        )
+        if key in analysis
+    }
     payload.update(
         {
             "bias": analysis["bias"],
