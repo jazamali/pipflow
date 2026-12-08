@@ -4,6 +4,7 @@ export interface Env {
   SESSION_SECRET: string;
   API_ORIGIN: string;
   API_PROXY_TOKEN: string;
+  LIVE_API_MODE?: string;
   AI?: {
     run(model: string, input: { messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>; max_tokens: number; temperature: number }): Promise<unknown>;
   };

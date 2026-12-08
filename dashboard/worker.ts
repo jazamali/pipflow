@@ -220,10 +220,45 @@ const handlers: Record<string, { method: string; handler: PagesHandler }> = {
   '/api/assistant/chat': { method: 'POST', handler: assistantChat },
 };
 
+const LIVE_DATA_PATHS = [
+  '/api/signals',
+  '/api/config',
+  '/api/health',
+  '/api/system',
+  '/api/automation',
+  '/api/performance',
+  '/api/signal-review',
+  '/api/analysis',
+  '/api/candles',
+  '/api/insights',
+];
+
+/**
+ * Try the live Python backend first. Returns null when the backend is not
+ * configured, unreachable, or unwell so the caller can fall back to the last
+ * published snapshot instead of showing an error page.
+ */
+async function liveRoute(request: Request, env: WorkerEnv): Promise<Response | null> {
+  if (env.LIVE_API_MODE !== 'on' || !env.API_ORIGIN || !env.API_PROXY_TOKEN) return null;
+  try {
+    const response = await apiProxy({ request, env, next: async () => new Response('Not found.', { status: 404 }), params: {} });
+    if (!response.ok) return null;
+    const headers = new Headers(response.headers);
+    headers.set('X-Pipflow-Data-Mode', 'live');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    return null;
+  }
+}
+
 async function dispatch(request: Request, env: WorkerEnv): Promise<Response> {
   const pathname = new URL(request.url).pathname.replace(/\/+$/, '') || '/';
   if (pathname.startsWith('/api/')) {
-    if (['/api/signals', '/api/config', '/api/health', '/api/system', '/api/automation', '/api/performance', '/api/signal-review', '/api/analysis', '/api/candles', '/api/insights'].includes(pathname)) {
+    if (LIVE_DATA_PATHS.includes(pathname)) {
+      if (request.method === 'GET') {
+        const live = await liveRoute(request, env);
+        if (live) return live;
+      }
       return snapshotRoute(request, env, pathname);
     }
     const route = handlers[pathname];
