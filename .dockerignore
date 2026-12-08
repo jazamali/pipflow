@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+logs
+run
+data/historical
+data/cache
+data/signals
+data/journal
+models
+dashboard/node_modules
+dashboard/dist
