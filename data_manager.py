@@ -12,6 +12,7 @@ open, synthetic or fabricated candle is written to the live store.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -48,6 +49,13 @@ SYNC_TTL_SECONDS = 60
 CROSS_CHECK_TTL_SECONDS = 300
 SCALE_DRIFT_LIMIT = 0.05
 REBUILD_BAR_COUNT = 5000
+# Cold-start history depth. A hosted deployment (Railway, Render, Docker) has an
+# empty data directory, so fetching five years of M5 bars on first boot is both
+# slow and memory hungry. Bootstrapping a few thousand authoritative completed
+# candles keeps indicators and the bias ladder valid immediately; the deeper
+# dukascopy backfill still runs whenever the fast provider is unavailable and is
+# still used by --mode init_history.
+BOOTSTRAP_BARS = max(300, int(os.environ.get("SOKOSWEEP_BOOTSTRAP_BARS", "3000")))
 # Twelve Data's free plan is rate limited. A failed request must not be
 # retried by every pair/timeframe worker in the same scan, otherwise the
 # whole dashboard can spend minutes collecting HTTP 429 responses.
@@ -597,6 +605,26 @@ def make_synthetic_candles(
     )
 
 
+def _bootstrap_history(pair: str, timeframe: str) -> pd.DataFrame:
+    """Seed an empty dataset quickly, falling back to the deep bulk backfill.
+
+    Hosted containers start with no Parquet history. Requesting the authoritative
+    completed-candle feed first means the dashboard and scan engines are usable
+    within seconds, while the multi-year dukascopy download remains a last
+    resort rather than the default cold-start path.
+    """
+
+    try:
+        frame = fetch_primary_candles(pair, timeframe, count=BOOTSTRAP_BARS)
+        if not frame.empty:
+            print(f"[data_manager] bootstrapped {len(frame)} completed bars for {pair} {timeframe}")
+            return frame
+    except (DataError, requests.RequestException, ValueError) as exc:
+        detail = str(exc) if isinstance(exc, DataError) else _safe_provider_error(exc, "market data provider")
+        print(f"[data_manager] primary bootstrap unavailable for {pair} {timeframe}: {detail}")
+    return download_bulk_history(pair, timeframe)
+
+
 def ensure_data(
     pair: str,
     timeframe: str,
@@ -639,11 +667,10 @@ def ensure_data(
             raise DataError(f"No local completed candles for {pair} {timeframe} while offline")
         downloaded = fetch_primary_candles(pair, timeframe, count=500)
     else:
-        downloaded = (
-            pd.DataFrame(columns=list(cfg.CANDLE_SCHEMA))
-            if cfg.offline_mode()
-            else download_bulk_history(pair, timeframe)
-        )
+        if cfg.offline_mode():
+            downloaded = pd.DataFrame(columns=list(cfg.CANDLE_SCHEMA))
+        else:
+            downloaded = _bootstrap_history(pair, timeframe)
     if not downloaded.empty:
         save_historical(downloaded, pair, timeframe)
         print(f"[data_manager] downloaded {len(downloaded)} bars for {pair} {timeframe}")

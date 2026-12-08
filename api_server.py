@@ -1149,7 +1149,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         query = self._query()
         proxy_token = os.environ.get("PIPFLOW_API_PROXY_TOKEN", "")
-        if path.startswith("/api/") and proxy_token:
+        if path.startswith("/api/") and path != "/api/health" and proxy_token:
             supplied = self.headers.get("Authorization", "")
             expected = f"Bearer {proxy_token}"
             if not secrets.compare_digest(supplied, expected):
@@ -1347,8 +1347,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def main() -> None:
     """Run the dashboard bridge until interrupted."""
     parser = argparse.ArgumentParser(description="SokoSweep dashboard API")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    # Hosted platforms (Railway, Render, Fly, Docker) inject PORT and require the
+    # process to listen on all interfaces. Default to that only when PORT is
+    # present so local development keeps binding loopback.
+    hosted = bool(os.environ.get("PORT"))
+    default_host = os.environ.get("HOST") or ("0.0.0.0" if hosted else "127.0.0.1")
+    default_port = int(os.environ.get("PORT", "8000"))
+    parser.add_argument("--host", default=default_host)
+    parser.add_argument("--port", type=int, default=default_port)
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
     print(f"[api] SokoSweep listening on http://{args.host}:{args.port}")
