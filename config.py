@@ -183,8 +183,8 @@ ENGINE_WEIGHTS: Final[dict[str, float]] = {
     "fundamental": 0.35,
     "sentiment": 0.25,
 }
-BUY_SCORE_THRESHOLD: Final[float] = 68.0
-SELL_SCORE_THRESHOLD: Final[float] = 32.0
+BUY_SCORE_THRESHOLD: Final[float] = 58.0
+SELL_SCORE_THRESHOLD: Final[float] = 42.0
 # Feeds within this distance of 50 carry no directional information and are
 # excluded from the weighted score instead of pulling every pair to the mean.
 NEUTRAL_FEED_EPSILON: Final[float] = 1.0
@@ -307,8 +307,32 @@ HIGH_VOLATILITY_STOP_POINTS: Final[dict[str, dict[str, float]]] = {
     "day": {"min": 250.0, "target": 375.0, "max": 500.0},
     "swing": {"min": 250.0, "target": 450.0, "max": 500.0},
 }
+GBP_USD_STOP_POINTS: Final[dict[str, dict[str, float]]] = {
+    "scalp": {"min": 15.0, "target": 18.0, "max": 30.0},
+    "day": {"min": 15.0, "target": 22.0, "max": 30.0},
+    "swing": {"min": 15.0, "target": 25.0, "max": 30.0},
+}
+USD_JPY_STOP_POINTS: Final[dict[str, dict[str, float]]] = {
+    "scalp": {"min": 15.0, "target": 18.0, "max": 30.0},
+    "day": {"min": 15.0, "target": 22.0, "max": 30.0},
+    "swing": {"min": 15.0, "target": 25.0, "max": 30.0},
+}
+AUD_USD_STOP_POINTS: Final[dict[str, dict[str, float]]] = {
+    "scalp": {"min": 12.0, "target": 15.0, "max": 25.0},
+    "day": {"min": 12.0, "target": 18.0, "max": 25.0},
+    "swing": {"min": 12.0, "target": 22.0, "max": 25.0},
+}
+USD_CHF_STOP_POINTS: Final[dict[str, dict[str, float]]] = {
+    "scalp": {"min": 12.0, "target": 15.0, "max": 25.0},
+    "day": {"min": 12.0, "target": 18.0, "max": 25.0},
+    "swing": {"min": 12.0, "target": 22.0, "max": 25.0},
+}
 PAIR_STOP_POINTS: Final[dict[str, dict[str, dict[str, float]]]] = {
     "EUR_USD": EUR_USD_STOP_POINTS,
+    "GBP_USD": GBP_USD_STOP_POINTS,
+    "USD_JPY": USD_JPY_STOP_POINTS,
+    "AUD_USD": AUD_USD_STOP_POINTS,
+    "USD_CHF": USD_CHF_STOP_POINTS,
     "XAU_USD": GOLD_STOP_POINTS,
     "BTC_USD": HIGH_VOLATILITY_STOP_POINTS,
     "NAS100_USD": HIGH_VOLATILITY_STOP_POINTS,
@@ -321,6 +345,10 @@ PAIR_STOP_POINTS_SOURCE: Final[dict[str, str]] = {
 # per-style bands remain the effective limit unless a future config widens one.
 PAIR_STOP_HARD_MAX_POINTS: Final[dict[str, float]] = {
     "EUR_USD": 25.0,
+    "GBP_USD": 30.0,
+    "USD_JPY": 30.0,
+    "AUD_USD": 25.0,
+    "USD_CHF": 25.0,
     "XAU_USD": 300.0,
     "BTC_USD": 500.0,
     "NAS100_USD": 500.0,
