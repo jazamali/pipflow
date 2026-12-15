@@ -2151,6 +2151,7 @@ def main() -> None:
         "journal_sync": run_journal_sync,
         "signal_review": run_signal_review,
         "retrain": run_retrain,
+        "monitor": run_monitor,
     }
     handlers[args.mode](args)
 
